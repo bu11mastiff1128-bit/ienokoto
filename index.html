@@ -8,6 +8,10 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="家のこと">
 <meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#f5fbf7">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;800&family=Roboto+Flex:opsz,wdth,wght@8..144,100..151,300..800&display=swap" rel="stylesheet">
@@ -378,6 +382,13 @@ function timeRange(st, et, allDay) {
 }
 
 /* ================================================================ 状態 */
+// 通知を押して開いたとき（?tab=talk）は、そのタブから始める
+(function () {
+  const m = /[?&]tab=(talk|home|shop|todo|sched|adv)\b/.exec(location.search);
+  if (!m) return;
+  LS.set('tab', m[1]);
+  try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
+})();
 const S = {
   data: null, dataStr: '', tab: LS.get('tab', 'home'), sender: '',
   shopCat: LS.get('shopCat', 'food'), selDate: today(), weekStart: null,
@@ -644,7 +655,27 @@ function showGate(g) {
           ? '<p>Googleアカウントで確認してから開きます。確認は30日に1回ほどです。</p><a class="pill" href="' + esc(BOOT.apiUrl + '?front=1') + '" target="_top">Googleアカウントで開く</a>'
           : '<p>まだ準備中です。管理者が初期設定を終えるまでお待ちください。</p>');
   }
+  if (BOOT.apiUrl && g.kind !== 'denied') {
+    body += '<hr class="thin"><p class="small">iPhoneでホーム画面に追加したアプリから開いたときは、Safariなどで入っている画面の「通知 → ほかの端末で入るコード」で作ったコードを入れてください。</p>' +
+      '<form class="addbar" data-pair><input class="input" name="code" placeholder="ABCD-EFGH" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="12"><button class="pill" type="submit">コードで入る</button></form>';
+  }
   app.innerHTML = '<div class="gate"><div class="card">' + body + '</div></div>';
+  const pf = $('[data-pair]', app);
+  if (pf) pf.addEventListener('submit', async e => {
+    e.preventDefault();
+    const code = pf.elements.code.value.trim();
+    if (!code) return;
+    const b = $('button', pf); b.disabled = true;
+    try {
+      const r = await call('pair_redeem', { code: code });
+      LS.set('session', r.session);
+      S.gate = null; S.authError = '';
+      app.innerHTML = '<div class="splash"><div class="mono dim">読み込み中…</div></div>';
+      await refresh();
+      schedulePoll(false);
+      pushAutoRefresh();
+    } catch (err) { toast(err.message); b.disabled = false; }
+  });
 }
 
 /* ---------------------------------------------------------------- ホーム */
@@ -684,6 +715,7 @@ function renderHome() {
 
   h += '<section class="card"><div class="mono">アカウント</div><div class="t" style="font-family:Roboto Flex,Noto Sans JP,sans-serif;font-variant-numeric:tabular-nums;font-size:13px;word-break:break-all">' + esc(d.me.email) + '</div>' +
     '<div class="sub">' + (d.me.isAdmin ? '管理者' : '家族') + '</div>' +
+    '<div class="row" data-act="notify" style="margin-top:12px"><div class="grow"><div class="t">通知</div><div class="meta">' + esc(pushStateLabel()) + '</div></div><span class="mono dim">設定</span></div>' +
     (d.me.isAdmin ? '<div style="margin-top:14px"><button class="pill" data-act="admin">家族の許可設定</button></div>' : '') + '</section>';
 
   const cur = document.documentElement.getAttribute('data-theme') || 'aurora';
@@ -1008,6 +1040,15 @@ function adminSheet() {
     '<p class="small">家族はこのページを通ってからアプリを開きます。状態: <b>' + (a.identityReady ? '確認済み' : (a.identityUrl ? '管理者の初回確認がまだです' : 'URL未登録')) + '</b></p>' +
     '<form class="addbar" data-admin-id><input class="input" name="url" value="' + esc(a.identityUrl) + '" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"><button class="pill" type="submit">保存</button></form>' +
     (a.identityUrl && !a.identityReady ? '<a class="pill" href="' + esc(a.identityUrl) + '" target="_top" style="width:100%">管理者として1回確認する</a>' : '') +
+    '<hr class="thin"><div class="mono dim">通知の設定（Firebase）</div>' +
+    '<p class="small">状態: <b>' + (a.pushProject ? '設定済み（' + esc(a.pushProject) + '）' : '未設定') + '</b>。受け取っている端末: ' + a.pushDevices.length + '台</p>' +
+    (a.pushDevices.length ? '<div class="rows">' + a.pushDevices.map(x => '<div class="row"><div class="grow"><div class="t">' + esc(x.label) + '</div><div class="meta" style="word-break:break-all">' + esc(x.email) + '</div></div></div>').join('') + '</div>' : '') +
+    '<form data-admin-push style="margin-top:10px">' +
+      '<label class="field"><span class="mono">1. ウェブアプリの設定（firebaseConfig）</span><textarea class="input" name="config" rows="5" spellcheck="false" placeholder="const firebaseConfig = { apiKey: &quot;…&quot;, … };">' + esc(S.data.push ? 'const firebaseConfig = ' + JSON.stringify(S.data.push.config, null, 2) + ';' : '') + '</textarea></label>' +
+      '<label class="field"><span class="mono">2. ウェブプッシュ証明書の鍵</span><input class="input" name="vapid" spellcheck="false" autocomplete="off" value="' + esc(S.data.push ? S.data.push.vapidKey : '') + '" placeholder="B で始まる長い文字列"></label>' +
+      '<label class="field"><span class="mono">3. サービスアカウントの鍵（JSON）</span><textarea class="input" name="sa" rows="4" spellcheck="false" placeholder="' + (a.pushProject ? '保存済みです。変えるときだけ貼ってください' : '{ &quot;type&quot;: &quot;service_account&quot;, … }') + '"></textarea></label>' +
+      '<button class="pill" type="submit" style="width:100%">通知の設定を保存</button>' +
+    '</form>' +
     '<hr class="thin"><div class="mono dim">カレンダーの自動同期</div><p class="small">1時間ごとの自動同期: <b>' + (a.triggerInstalled ? '設置済み' : '未設置') + '</b></p>' +
     '<button class="pill ' + (a.triggerInstalled ? 'ghost' : '') + '" data-trig>' + (a.triggerInstalled ? '設置し直す' : '自動同期を設置する') + '</button>' +
     '<hr class="thin"><div class="mono dim">家族に渡すURL</div><p class="small" style="word-break:break-all;font-family:Roboto Flex,Noto Sans JP,sans-serif">' + esc(a.appUrl) + '</p>' +
@@ -1042,12 +1083,141 @@ function adminSheet() {
       await act('admin_allowed_save', { emails: S.data.admin.allowed.concat([v]) }, '追加しました').catch(() => {});
       adminSheet();
     });
+    $('[data-admin-push]', el).addEventListener('submit', async e => {
+      e.preventDefault();
+      const f = e.target, b = $('button[type=submit]', f);
+      b.disabled = true; b.textContent = '鍵を確認中…';
+      try {
+        const r = await act('admin_push_save', { config: f.elements.config.value, vapidKey: f.elements.vapid.value.trim(), serviceAccount: f.elements.sa.value });
+        toast('保存しました（' + r.projectId + '）');
+        adminSheet();
+      } catch (err) { b.disabled = false; b.textContent = '通知の設定を保存'; }
+    });
     $('[data-admin-id]', el).addEventListener('submit', async e => {
       e.preventDefault();
       await act('admin_identity_save', { url: e.target.elements.url.value.trim() }, '保存しました').catch(() => {});
       adminSheet();
     });
   });
+}
+
+/* ================================================================ 通知 */
+const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+function isStandalone() { return navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches); }
+function pushCapable() { return !!(BOOT.apiUrl && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window); }
+function pushOn() { return !!(LS.get('push', '') && pushCapable() && Notification.permission === 'granted'); }
+function pushStateLabel() {
+  if (!S.data.push) return '準備中';
+  if (pushOn()) return 'この端末: オン';
+  if (pushCapable() && Notification.permission === 'denied') return 'この端末: ブロック中';
+  if (!pushCapable()) return IS_IOS && !isStandalone() ? 'ホーム画面に追加すると使えます' : 'この端末では使えません';
+  return 'この端末: オフ';
+}
+function deviceLabel() {
+  const ua = navigator.userAgent;
+  const dev = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) || (IS_IOS && /Macintosh/.test(ua)) ? 'iPad' : /Pixel[\w ]*/.test(ua) ? (ua.match(/Pixel[\w ]*/)[0].trim())
+    : /Android/.test(ua) ? 'Android' : /CrOS/.test(ua) ? 'Chromebook' : /Macintosh/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : '端末';
+  return (dev + (isStandalone() ? '（アプリ）' : '')).slice(0, 40);
+}
+let fcmMod = null;
+async function pushToken() {
+  const reg = await navigator.serviceWorker.register('sw.js', { scope: './' });
+  await navigator.serviceWorker.ready;
+  if (!fcmMod) fcmMod = await import('./fcm.js');
+  return fcmMod.fcmToken(S.data.push.config, S.data.push.vapidKey, reg);
+}
+/** 通知をオンにする（ボタンを押した直後に呼ぶ。許可を聞く画面はボタン操作からしか出せない） */
+async function pushEnable() {
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') { toast(perm === 'denied' ? '通知がブロックされました。ブラウザの設定で許可してください' : '通知は許可されませんでした'); return false; }
+  const token = await pushToken();
+  if (!token) throw new Error('この端末の通知の宛先を受け取れませんでした');
+  await call('push_register', { token: token, old: LS.get('push', ''), label: deviceLabel() });
+  LS.set('push', token);
+  return true;
+}
+async function pushDisable() {
+  const token = LS.get('push', '');
+  LS.del('push');
+  if (token) await call('push_unregister', { token: token }).catch(() => {});
+  try { if (!fcmMod) fcmMod = await import('./fcm.js'); await fcmMod.fcmDelete(S.data.push.config); } catch (e) {}
+}
+/** 起動のたびに宛先が変わっていないかを確かめる（変わっていたらサーバーに教える） */
+let pushChecked = false;
+function pushAutoRefresh() {
+  if (pushChecked || !S.data || !S.data.push || !pushOn()) return;
+  pushChecked = true;
+  setTimeout(async () => {
+    try {
+      const old = LS.get('push', '');
+      const token = await pushToken();
+      if (token && token !== old) { await call('push_register', { token: token, old: old, label: deviceLabel() }); LS.set('push', token); }
+    } catch (e) { dbg('push refresh ' + e.message); }
+  }, 2500);
+}
+if ('serviceWorker' in navigator && BOOT.apiUrl) {
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.type === 'open-tab' && S.data && !S.gate) setTab(e.data.tab); });
+}
+
+function notifySheet() {
+  const p = S.data.push;
+  let h = '<h3><span>トークの</span><b>通知</b></h3>';
+  let mode = '';
+  if (!p) {
+    h += '<p>通知はまだ準備中です。' + (S.data.me.isAdmin ? '「家族の許可設定」の「通知の設定」で、Firebaseの設定を保存すると使えるようになります。' : '管理者の設定が終わると使えるようになります。') + '</p>';
+  } else if (!BOOT.apiUrl) {
+    h += '<p>通知は、家族に渡しているURL（' + esc(S.data.admin ? S.data.admin.appUrl : 'github.io') + '）で開いたときに使えます。</p>';
+  } else if (!pushCapable()) {
+    if (IS_IOS && !isStandalone()) {
+      mode = 'ios';
+      h += '<p>iPhone・iPadは、ホーム画面に追加したアプリから開くと通知を受け取れます。</p>' +
+        '<div class="rows"><div class="row"><div class="grow"><div class="t">1. 下の共有ボタン → 「ホーム画面に追加」</div></div></div>' +
+        '<div class="row"><div class="grow"><div class="t">2. 下の「コードを作る」で入るためのコードを出す</div></div></div>' +
+        '<div class="row"><div class="grow"><div class="t">3. ホーム画面の「家のこと」を開き、コードを入れて入る</div></div></div>' +
+        '<div class="row"><div class="grow"><div class="t">4. そこでもう一度ここを開き、通知をオンにする</div></div></div></div>';
+    } else {
+      h += '<p>この端末のブラウザでは通知を受け取れません。Chrome や Safari の新しい版でお試しください。</p>';
+    }
+  } else if (Notification.permission === 'denied') {
+    h += '<p>この端末では通知がブロックされています。ブラウザのサイトの設定（アドレスバー左のアイコン → 通知）で「許可」にしてから、もう一度ここを開いてください。</p>';
+  } else if (pushOn()) {
+    mode = 'on';
+    h += '<p>この端末で通知を受け取っています。家族のトークとメーターの返事が届きます（自分が送ったものは届きません）。</p>' +
+      '<div class="acts"><button class="pill ghost" data-push="off">この端末はオフ</button><button class="pill" data-push="test">テスト通知</button></div>';
+  } else {
+    mode = 'off';
+    h += '<p>家族のトークとメーターの返事を、この端末に通知します。押すと通知の許可を聞かれるので「許可」を選んでください。</p>' +
+      '<button class="pill" data-push="on" style="width:100%">この端末で通知を受け取る</button>';
+  }
+  if (BOOT.apiUrl) {
+    h += '<hr class="thin"><div class="mono dim">ほかの端末で入るコード</div><p class="small">iPhoneでホーム画面に追加したアプリなど、まだ入っていない端末で使います。10分間・1回だけ使えます。</p>' +
+      '<div data-pair-out></div><button class="pill ' + (mode === 'ios' ? '' : 'ghost') + ' sm" data-push="pair">コードを作る</button>';
+  }
+  h += '<div class="acts"><button class="pill ghost" data-x="close">閉じる</button></div>';
+  openSheet(h, el => el.addEventListener('click', async e => {
+    if (e.target.closest('[data-x="close"]')) { closeSheet(); return; }
+    const b = e.target.closest('[data-push]'); if (!b) return;
+    const k = b.dataset.push;
+    if (k === 'on') {
+      b.disabled = true; b.textContent = '設定中…';
+      try { if (await pushEnable()) { toast('通知をオンにしました'); call('push_test', {}).catch(() => {}); } } catch (err) { toast(err.message || '通知をオンにできませんでした'); }
+      notifySheet(); render(); return;
+    }
+    if (k === 'off') { b.disabled = true; await pushDisable(); toast('この端末の通知をオフにしました'); notifySheet(); render(); return; }
+    if (k === 'test') {
+      b.disabled = true;
+      try { const r = await call('push_test', {}); toast(r.sent ? 'テスト通知を送りました' : '送れませんでした。オフにしてからオンにし直してください'); } catch (err) { toast(err.message); }
+      b.disabled = false; return;
+    }
+    if (k === 'pair') {
+      b.disabled = true;
+      try {
+        const r = await call('pair_create', {});
+        $('[data-pair-out]', el).innerHTML = '<div class="big-num" style="letter-spacing:2px">' + esc(r.code) + '</div><p class="small">' + r.minutes + '分以内に、入りたい端末の「コードで入る」に入れてください。</p>';
+      } catch (err) { toast(err.message); }
+      b.disabled = false;
+    }
+  }));
 }
 
 function copyText(s) {
@@ -1555,6 +1725,7 @@ const H = {
   'member-new': () => memberForm(null),
   'member-edit': el => memberForm(member(el.dataset.id)),
   admin: () => adminSheet(),
+  notify: () => notifySheet(),
 
   'shop-cat': el => { S.shopCat = el.dataset.cat; LS.set('shopCat', S.shopCat); render(); },
   'shop-bought': el => act('shop_bought', { id: el.dataset.id }, S.shopCat === 'food' ? '在庫に入れました' : '買えました').catch(() => {}),
@@ -1708,6 +1879,7 @@ if (BOOT.session) {
 }
 refresh().then(() => {
   schedulePoll(false);
+  pushAutoRefresh();
 }).catch(e => {
   if (!S.gate) app.innerHTML = '<div class="gate"><div class="card"><div class="mono dim">IE NO KOTO</div>' + title('読み込めません', 'でした') + '<p>' + esc(e.message) + '</p><button class="pill" onclick="location.reload()">もう一度読み込む</button></div></div>';
 });
