@@ -640,7 +640,9 @@ function showGate(g) {
       (S.authError ? '<p style="color:var(--danger)">' + esc(S.authError) + '</p>' : '') +
       (idUrl
         ? '<p>家族のGoogleアカウントで確認してから開きます。確認は30日に1回ほどです。</p><a class="pill" href="' + esc(idUrl) + '" target="_top">Googleアカウントで確認</a>'
-        : '<p>まだ準備中です。管理者が初期設定を終えるまでお待ちください。</p>');
+        : BOOT.apiUrl
+          ? '<p>Googleアカウントで確認してから開きます。確認は30日に1回ほどです。</p><a class="pill" href="' + esc(BOOT.apiUrl + '?front=1') + '" target="_top">Googleアカウントで開く</a>'
+          : '<p>まだ準備中です。管理者が初期設定を終えるまでお待ちください。</p>');
   }
   app.innerHTML = '<div class="gate"><div class="card">' + body + '</div></div>';
 }
