@@ -23,7 +23,8 @@ self.addEventListener('push', e => {
   const n = payloadOf(e);
   e.waitUntil((async () => {
     // アプリを開いて見ているときは出さない（iPhoneは毎回出さないと通知を止められるので必ず出す）
-    if (!IS_IOS) {
+    // テスト通知はアプリを開いていても必ず出す
+    if (!IS_IOS && n.tag !== 'test') {
       const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
       if (list.some(c => c.visibilityState === 'visible' && c.url.indexOf(APP_URL) === 0)) return;
     }
