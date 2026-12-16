@@ -214,6 +214,14 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1
 .msg.hit-cur .bubble, .msg.hit-cur .stamp-msg { outline: 2px solid var(--ink); outline-offset: 2px; }
 .msg.flash .bubble, .msg.flash .stamp-msg { animation: flash 1.2s ease; }
 @keyframes flash { 0%, 60% { outline: 2px solid var(--ink); outline-offset: 3px; } 100% { outline: 2px solid transparent; } }
+.quote { max-width: 86%; margin: 0 4px 3px; padding: 4px 10px; border-left: 3px solid var(--line); border-radius: 4px 10px 10px 4px; background: var(--soft); font-size: 12px; line-height: 1.45; color: var(--ink2); display: flex; flex-direction: column; min-width: 0; cursor: pointer; }
+.quote b { font-weight: 700; font-size: 11px; }
+.quote span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; }
+.quote.gone { cursor: default; color: var(--ink3); }
+.replybar { margin: 0 10px -2px; padding: 6px 6px 6px 10px; display: flex; align-items: center; gap: 8px; border-radius: 14px; background: var(--glass-strong); box-shadow: inset 0 0 0 1px var(--line); }
+.replybar .rq { flex: 1; min-width: 0; border-left: 3px solid var(--line); padding-left: 8px; display: flex; flex-direction: column; font-size: 12px; line-height: 1.4; color: var(--ink2); }
+.replybar .rq b { font-size: 11px; font-weight: 700; }
+.replybar .rq span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .composer { padding: 8px 10px 86px; display: flex; align-items: flex-end; gap: 8px; }
 .composer textarea { flex: 1; min-height: 42px; max-height: 140px; resize: none; padding: 10px 14px; border-radius: 21px; border: 1px solid var(--line); background: var(--glass-strong); outline: none; font-size: 16px; line-height: 1.4; }
 .composer .round { width: 42px; height: 42px; border-radius: 50%; background: var(--glass-strong); border: 1px solid var(--glass-border); font-size: 22px; font-weight: 300; flex: none; display: grid; place-items: center; }
@@ -392,7 +400,7 @@ function timeRange(st, et, allDay) {
 const S = {
   data: null, dataStr: '', tab: LS.get('tab', 'home'), sender: '',
   shopCat: LS.get('shopCat', 'food'), selDate: today(), weekStart: null,
-  search: { open: false, q: '', hits: [], cur: -1 }, gate: null, authError: BOOT.authError || '',
+  search: { open: false, q: '', hits: [], cur: -1 }, replyTo: '', gate: null, authError: BOOT.authError || '',
   talkMounted: false, showDoneOther: false, showRepaid: false, showDoneTodo: false, pendingRender: false
 };
 const TABS = [['home', 'ホーム'], ['talk', 'トーク'], ['shop', '買い物'], ['todo', 'やること'], ['sched', '予定'], ['adv', '立替']];
@@ -1263,7 +1271,7 @@ function mountTalk() {
   app.innerHTML = '<div class="talk">' +
     '<div class="talk-top"><h2><span>家族</span><b>トーク</b></h2><button class="iconbtn" data-act="search-open">検索</button><button class="sender" data-act="sender-pick" id="sender-chip"></button></div>' +
     '<div id="pinbar-wrap"></div><div id="searchbar-wrap"></div>' +
-    '<div class="msgs" id="msgs"></div>' +
+    '<div class="msgs" id="msgs"></div><div id="replybar-wrap"></div>' +
     '<div class="composer"><button class="round" data-act="plus" aria-label="メニュー">＋</button>' +
     '<textarea id="composer" rows="1" placeholder="メッセージ"></textarea>' +
     '<button class="round face" data-act="stamps" aria-label="スタンプ">' + face('smile') + '</button>' +
@@ -1274,6 +1282,29 @@ function mountTalk() {
   ta.addEventListener('change', () => LS.set('draft', ta.value));
   S.forceBottom = true;
   renderSearchbar();
+  renderReplybar();
+}
+
+/* ---------- 引用して返信 ---------- */
+function quoteText(m) {
+  if (m.type === 'stamp') return '［スタンプ］' + m.stamp;
+  if (m.type === 'file') return (/^image\//.test(m.file_mime) ? '［写真］' : '［ファイル］') + (m.text || m.file_name);
+  return m.text;
+}
+function renderReplybar() {
+  const w = $('#replybar-wrap');
+  if (!w) return;
+  const m = S.replyTo && S.data.messages.find(x => x.id === S.replyTo);
+  if (!m) { S.replyTo = ''; w.innerHTML = ''; return; }
+  w.innerHTML = '<div class="replybar"><div class="rq" style="border-color:' + esc(mColor(m.member_id)) + '"><b>' + esc(mName(m.member_id)) + ' に返信</b><span>' + esc(quoteText(m)) + '</span></div>' +
+    '<button class="iconbtn" data-act="reply-cancel" aria-label="返信をやめる">×</button></div>';
+}
+function startReply(id) {
+  if (needSender()) return;
+  S.replyTo = id;
+  renderReplybar();
+  const ta = $('#composer');
+  if (ta) ta.focus();
 }
 
 function reactionsFor(id) {
@@ -1316,10 +1347,17 @@ function msgHtml(m) {
   } else {
     inner = '<div class="bubble">' + hl(m.text) + '</div>';
   }
+  let quote = '';
+  if (m.reply_to) {
+    const p = S.data.messages.find(x => x.id === m.reply_to);
+    quote = p
+      ? '<div class="quote" data-act="quote-jump" data-id="' + esc(p.id) + '" style="border-color:' + esc(mColor(p.member_id)) + '"><b>' + esc(mName(p.member_id)) + '</b><span>' + esc(quoteText(p)) + '</span></div>'
+      : '<div class="quote gone"><span>元のメッセージは表示できません</span></div>';
+  }
   const rx = reactionsFor(m.id);
   const rxHtml = Object.keys(rx).length ? '<div class="reacts">' + Object.keys(rx).map(e => '<button class="' + (rx[e].indexOf(S.sender) >= 0 ? 'me' : '') + '" data-act="react" data-id="' + esc(m.id) + '" data-e="' + e + '" title="' + esc(rx[e].map(mName).join('、')) + '">' + e + ' ' + rx[e].length + '</button>').join('') + '</div>' : '';
   return '<div class="' + cls + '" id="m-' + esc(m.id) + '" data-act="msg-menu" data-id="' + esc(m.id) + '">' +
-    (mine ? '' : '<div class="who"><span class="dot" style="background:' + esc(mColor(m.member_id)) + '"></span>' + hl(mName(m.member_id)) + '</div>') +
+    (mine ? '' : '<div class="who"><span class="dot" style="background:' + esc(mColor(m.member_id)) + '"></span>' + hl(mName(m.member_id)) + '</div>') + quote +
     '<div class="line">' + inner + '<time>' + esc(m.created_at.slice(11, 16)) + '</time></div>' + rxHtml +
     (m.pinned ? '<div class="pinmark">PINNED</div>' : '') +
     (m.needs_reply ? '<div class="pending">メーターに伝えたよ</div>' : '') + '</div>';
@@ -1411,16 +1449,21 @@ async function sendText() {
   const ta = $('#composer');
   const text = ta.value.trim();
   if (!text || needSender()) return;
+  const replyTo = S.replyTo;
+  const parent = replyTo ? S.data.messages.find(x => x.id === replyTo) : null;
   ta.value = ''; ta.style.height = 'auto'; LS.set('draft', '');
+  S.replyTo = ''; renderReplybar();
   S.forceBottom = true;
   // 保存を待たずに、送ったメッセージをすぐ画面に出す（保存が終わると正式なものに置きかわる）
   const tmp = { id: 'tmp' + Date.now(), member_id: S.sender, type: 'text', text: text, stamp: '', file_id: '', file_name: '', file_mime: '',
-    pinned: false, needs_reply: text.indexOf('メーター') >= 0, created_at: today() + 'T' + jstHM.format(new Date()) + ':00', sending: true };
+    pinned: false, needs_reply: text.indexOf('メーター') >= 0 || !!(parent && parent.member_id === 'muse'),
+    created_at: today() + 'T' + jstHM.format(new Date()) + ':00', reply_to: parent ? parent.id : '', sending: true };
   S.data.messages.push(tmp);
   if (S.tab === 'talk') updateTalk();
-  try { await act('msg_send', { member_id: S.sender, type: 'text', text: text }); }
+  try { await act('msg_send', { member_id: S.sender, type: 'text', text: text, reply_to: parent ? parent.id : '' }); }
   catch (e) {
     ta.value = text;
+    if (parent) { S.replyTo = parent.id; renderReplybar(); }
     S.data.messages = S.data.messages.filter(m => m !== tmp);
     if (S.tab === 'talk') updateTalk();
   }
@@ -1626,6 +1669,7 @@ function msgMenu(id) {
   const html = '<div class="small dim" style="margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(snippet(m)) + '</div>' +
     '<div class="emoji-row">' + REACTIONS.map(e => '<button class="' + ((rx[e] || []).indexOf(S.sender) >= 0 ? 'on' : '') + '" data-e="' + e + '">' + e + '</button>').join('') + '</div>' +
     '<div class="menu">' +
+    (m.sending ? '' : '<button data-x="reply">返信する<span class="mono">REPLY</span></button>') +
     '<button data-x="pin">' + (m.pinned ? 'ピンを外す' : 'ピン留めする') + '<span class="mono">PIN</span></button>' +
     (m.type === 'text' || m.text ? '<button data-x="copy">本文をコピー<span class="mono">COPY</span></button>' : '') +
     '<button data-x="del" class="danger">削除する<span class="mono">DELETE</span></button></div>';
@@ -1634,6 +1678,7 @@ function msgMenu(id) {
       const eb = e.target.closest('[data-e]');
       if (eb) { closeSheet(); if (!needSender()) act('react_toggle', { message_id: id, member_id: S.sender, emoji: eb.dataset.e }).catch(() => {}); return; }
       const b = e.target.closest('[data-x]'); if (!b) return;
+      if (b.dataset.x === 'reply') { closeSheet(); startReply(id); return; }
       if (b.dataset.x === 'pin') { closeSheet(); act('msg_pin', { id: id, pinned: !m.pinned }, m.pinned ? 'ピンを外しました' : 'ピン留めしました').catch(() => {}); }
       if (b.dataset.x === 'copy') { closeSheet(); copyText(m.text); }
       if (b.dataset.x === 'del') {
@@ -1678,7 +1723,8 @@ function stampSheet() {
       closeSheet();
       if (needSender()) return;
       S.forceBottom = true;
-      act('msg_send', { member_id: S.sender, type: 'stamp', stamp: b.dataset.s }).catch(() => {});
+      const replyTo = S.replyTo; S.replyTo = ''; renderReplybar();
+      act('msg_send', { member_id: S.sender, type: 'stamp', stamp: b.dataset.s, reply_to: replyTo }).catch(() => {});
     });
   });
 }
@@ -1767,6 +1813,8 @@ const H = {
   'open-file': el => openFile(el.dataset.id),
   react: el => { if (!needSender()) act('react_toggle', { message_id: el.dataset.id, member_id: S.sender, emoji: el.dataset.e }).catch(() => {}); },
   'search-open': () => { S.search.open = !S.search.open; if (!S.search.open) { S.search.q = ''; S.search.hits = []; } renderSearchbar(); updateTalk(); },
+  'reply-cancel': () => { S.replyTo = ''; renderReplybar(); },
+  'quote-jump': el => jumpTo(el.dataset.id),
   'search-close': () => { S.search = { open: false, q: '', hits: [], cur: -1 }; renderSearchbar(); updateTalk(); },
   'search-step': el => {
     const n = S.search.hits.length; if (!n) return;
